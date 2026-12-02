@@ -18,10 +18,34 @@ class PluginBitpayCallback extends PluginCallback
         $data = file_get_contents("php://input");
         $json = json_decode($data, true);
         CE_Lib::log(4, "Callback: ". print_r($json, true));
-        $bpInvoiceId = $json['id'];
+        $bpInvoiceId = is_array($json) && isset($json['id']) ? (string) $json['id'] : '';
+        if ($bpInvoiceId === '' || !preg_match('/^[A-Za-z0-9]+$/', $bpInvoiceId)) {
+            CE_Lib::log(4, "BitPay callback ignored: missing or invalid invoice id");
+            return;
+        }
+
         $invoiceData = $this->getInvoice($bpInvoiceId);
+        if (
+            !is_array($invoiceData)
+            || !isset($invoiceData['posData'], $invoiceData['price'], $invoiceData['status'])
+            || !ctype_digit((string) $invoiceData['posData'])
+        ) {
+            CE_Lib::log(4, "BitPay callback ignored: invoice $bpInvoiceId could not be retrieved");
+            return;
+        }
 
         $cPlugin = new Plugin($invoiceData['posData'], "bitpay", $this->user);
+
+        if (
+            isset($invoiceData['currency'])
+            && strcasecmp((string) $invoiceData['currency'], (string) $cPlugin->m_Invoice->getCurrency()) !== 0
+        ) {
+            CE_Lib::log(4, "BitPay callback ignored: invoice currency {$invoiceData['currency']} does not match");
+            return;
+        }
+
+        // The BitPay invoice id lets a replayed notification be detected as a duplicate.
+        $cPlugin->setTransactionID($bpInvoiceId);
         $cPlugin->setAmount($invoiceData['price']);
         $cPlugin->setAction('charge');
 
